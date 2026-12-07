@@ -55,3 +55,4 @@ dj-database-url>=2.1.0
 # Tareas asíncronas (Celery)
 celery==5.3.6
 django-celery-results==2.5.1
+whitenoise==6.7.0

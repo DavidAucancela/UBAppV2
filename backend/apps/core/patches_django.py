@@ -8,11 +8,14 @@ usando monkey patching en las clases de modelos directamente.
 NOTA: durante `manage.py test` los patches NO se aplican, ya que
 la base de datos de test se crea desde cero con los nombres default de Django.
 """
+import os
 import sys
 import django
 from django.apps import apps
 
-_EN_TEST = 'test' in sys.argv
+# TABLAS_DJANGO_ESTANDAR=1: base de datos nueva con los nombres de tabla normales de Django
+# (sin renombrar a logs / tipo_contenido / sesiones_key). Se usa en la base demo de Railway.
+_EN_TEST = 'test' in sys.argv or os.getenv('TABLAS_DJANGO_ESTANDAR') == '1'
 
 
 def aplicar_patches_temprano():

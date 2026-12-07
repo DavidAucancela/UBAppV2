@@ -23,7 +23,10 @@ def wait_for_db():
     
     # Si hay DATABASE_URL o SUPABASE_DATABASE_URL, usarla directo como DSN
     # SUPABASE_DATABASE_URL tiene prioridad (igual que en settings.py)
-    database_url = os.getenv("SUPABASE_DATABASE_URL") or os.getenv("DATABASE_URL")
+    if os.getenv("DB_PROVEEDOR", "").lower() == "railway":
+        database_url = os.getenv("DATABASE_URL")
+    else:
+        database_url = os.getenv("SUPABASE_DATABASE_URL") or os.getenv("DATABASE_URL")
     if database_url:
         # psycopg2 parsea la URL internamente sin usar urlparse de Python,
         # evitando el bug de Python 3.11 con hostnames entre corchetes (Supabase).

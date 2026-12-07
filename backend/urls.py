@@ -17,6 +17,7 @@ v1_patterns = [
     path('busqueda/', include('apps.busqueda.urls')),
     path('notificaciones/', include('apps.notificaciones.urls')),
     path('metricas/', include('apps.metricas.urls')),
+    path('bot/', include('apps.bot.urls')),  # API del bot de WhatsApp (cabecera X-Bot-Token)
 ]
 
 urlpatterns = [
