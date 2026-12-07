@@ -114,7 +114,24 @@ class Usuario(AbstractUser):
         verbose_name="Ciudad",
         help_text="Ciudad de residencia del usuario"
     )
-    
+
+    # Courier (simulación Aeronet): casillero en Miami y servicios que puede usar al generar la instrucción
+    casillero = models.CharField(
+        max_length=20,
+        unique=True,
+        blank=True,
+        null=True,
+        verbose_name="Casillero",
+        help_text="Número de casillero en Miami, por ejemplo DEC10001"
+    )
+    servicios_habilitados = models.CharField(
+        max_length=10,
+        blank=True,
+        default='',
+        verbose_name="Servicios habilitados",
+        help_text="Categorías que el cliente puede elegir en la instrucción de envío: B, C o BC"
+    )
+
     # NO redefinir es_activo como campo - usar propiedad que apunta a is_active heredado
     fecha_creacion = models.DateTimeField(auto_now_add=True)
     fecha_actualizacion = models.DateTimeField(auto_now=True)

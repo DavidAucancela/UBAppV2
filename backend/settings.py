@@ -41,11 +41,13 @@ INSTALLED_APPS = [
     'apps.busqueda',
     'apps.notificaciones',
     'apps.metricas',
+    'apps.bot',
 ]
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',  # sirve los estilos del panel /admin/
     'apps.core.middleware.JWTCookieMiddleware',  # Antes de AuthenticationMiddleware
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -80,7 +82,12 @@ WSGI_APPLICATION = 'wsgi.application'
 # SUPABASE_DATABASE_URL tiene prioridad sobre DATABASE_URL (que Railway inyecta
 # automáticamente apuntando a postgres.railway.internal cuando hay un servicio
 # PostgreSQL en el mismo proyecto, aunque no se use).
-DATABASE_URL = os.getenv('SUPABASE_DATABASE_URL') or os.getenv('DATABASE_URL')
+# DB_PROVEEDOR=railway usa la base Postgres del propio proyecto en Railway (DATABASE_URL) aunque
+# SUPABASE_DATABASE_URL siga configurada.
+if os.getenv('DB_PROVEEDOR', '').lower() == 'railway':
+    DATABASE_URL = os.getenv('DATABASE_URL')
+else:
+    DATABASE_URL = os.getenv('SUPABASE_DATABASE_URL') or os.getenv('DATABASE_URL')
 
 if DATABASE_URL:
     # Detectar si usa PgBouncer de Supabase (puerto 6543) → no reusar conexiones persistentes
@@ -645,3 +652,9 @@ except Exception:
     # Si hay algún error, los patches se aplicarán en apps.core
     pass
 
+
+# --- Bot de WhatsApp (n8n) ---
+# BOT_API_TOKEN: clave que n8n manda en la cabecera X-Bot-Token. Vacía = la API del bot queda cerrada.
+BOT_API_TOKEN = os.getenv('BOT_API_TOKEN', '')
+# N8N_WEBHOOK_ESTADOS: a dónde avisa UBApp cuando un paquete cambia de etapa. Vacía = sin avisos.
+N8N_WEBHOOK_ESTADOS = os.getenv('N8N_WEBHOOK_ESTADOS', '')

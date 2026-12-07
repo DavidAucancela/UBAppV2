@@ -21,6 +21,8 @@ def main():
     run("python manage.py migrate --noinput")
     run("python manage.py collectstatic --noinput")
     run("python create_admin.py", check=False)
+    if os.environ.get("DEMO_AERONET") == "1":
+        run("python manage.py cargar_demo_aeronet", check=False)
     
     port = os.environ.get("PORT", "8000")
     cpu_count = os.cpu_count() or 1

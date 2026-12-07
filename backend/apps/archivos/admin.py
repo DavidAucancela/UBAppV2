@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Envio, Producto, Tarifa, ImportacionExcel
+from .models import Envio, Producto, Tarifa, ImportacionExcel, EventoEnvio
 
 class ProductoInline(admin.TabularInline):
     """Inline para productos en envíos"""
@@ -8,18 +8,35 @@ class ProductoInline(admin.TabularInline):
     fields = ['descripcion', 'peso', 'cantidad', 'valor', 'categoria', 'costo_envio']
     readonly_fields = ['costo_envio']
 
+class EventoEnvioInline(admin.TabularInline):
+    """Historial de etapas (solo lectura)"""
+    model = EventoEnvio
+    extra = 0
+    can_delete = False
+    fields = ['fecha', 'etapa', 'nota', 'origen', 'aviso']
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Envio)
 class EnvioAdmin(admin.ModelAdmin):
-    """Admin para el modelo Envío"""
-    list_display = ['hawb', 'comprador', 'estado', 'peso_total', 'cantidad_total', 'valor_total', 'costo_servicio', 'fecha_emision']
-    list_filter = ['estado', 'fecha_emision', 'comprador']
-    search_fields = ['hawb', 'comprador__nombre', 'comprador__cedula']
-    ordering = ['-fecha_emision']
-    readonly_fields = ['fecha_emision', 'fecha_creacion', 'fecha_actualizacion', 'costo_servicio']
+    """Admin para el modelo Envío. La etapa se cambia directo desde la lista y eso avisa al cliente."""
+    list_display = ['hawb', 'tracking_tienda', 'comprador', 'etapa', 'nota_cliente', 'guia_aerea', 'tiene_factura', 'fecha_actualizacion']
+    list_editable = ['etapa', 'nota_cliente']
+    list_filter = ['etapa', 'estado', 'cuenta_origen', 'tiene_factura', 'fecha_emision']
+    search_fields = ['hawb', 'tracking_tienda', 'guia_aerea', 'comprador__nombre', 'comprador__cedula', 'comprador__casillero']
+    ordering = ['-fecha_actualizacion']
+    readonly_fields = ['estado', 'fecha_emision', 'fecha_creacion', 'fecha_actualizacion', 'costo_servicio']
     
     fieldsets = (
         ('Información Básica', {
             'fields': ('hawb', 'comprador', 'estado')
+        }),
+        ('Courier', {
+            'fields': ('etapa', 'nota_cliente', 'fecha_estimada', 'tracking_tienda', 'tienda', 'guia_aerea',
+                       'cuenta_origen', 'categoria_servicio', 'tiene_factura', 'factura_url')
         }),
         ('Totales', {
             'fields': ('peso_total', 'cantidad_total', 'valor_total', 'costo_servicio'),
@@ -31,7 +48,7 @@ class EnvioAdmin(admin.ModelAdmin):
         }),
     )
     
-    inlines = [ProductoInline]
+    inlines = [ProductoInline, EventoEnvioInline]
 
 @admin.register(Producto)
 class ProductoAdmin(admin.ModelAdmin):

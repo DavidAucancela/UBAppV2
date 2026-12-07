@@ -4,9 +4,13 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from decimal import Decimal, ROUND_HALF_UP
 import json
+from django.dispatch import Signal
 from apps.core.models import SoftDeleteModel
 
 Usuario = get_user_model()
+
+# Se envía cuando un paquete cambia de etapa (argumentos: envio, etapa_anterior)
+etapa_cambiada = Signal()
 
 
 class Tarifa(models.Model):
@@ -101,6 +105,26 @@ class Tarifa(models.Model):
         """Calcula el costo para un peso dado"""
         return float(self.cargo_base) + (float(peso) * float(self.precio_por_kg))
 
+
+# Etapas del courier (simulación Aeronet). Cada etapa corresponde a uno de los 4 estados generales,
+# así las pantallas actuales siguen funcionando con "estado" y el bot usa el detalle de "etapa".
+ETAPAS = [
+    ('prealertado', 'En camino a Miami', 'pendiente'),
+    ('en_bodega', 'Recibido en bodega Miami', 'pendiente'),
+    ('consolidando', 'Instrucción recibida: consolidando', 'pendiente'),
+    ('en_vuelo', 'En vuelo a Ecuador', 'en_transito'),
+    ('en_aduana', 'En aduana', 'en_transito'),
+    ('retenido', 'Retenido en aduana', 'en_transito'),
+    ('en_servientrega', 'Entregado a Servientrega', 'en_transito'),
+    ('entregado', 'Entregado', 'entregado'),
+    ('cancelado', 'Cancelado', 'cancelado'),
+]
+ETAPA_CHOICES = [(codigo, nombre) for codigo, nombre, _ in ETAPAS]
+ESTADO_POR_ETAPA = {codigo: estado for codigo, _, estado in ETAPAS}
+# Si alguien cambia solo el estado general (pantallas antiguas), se ajusta la etapa a la más cercana.
+ETAPA_POR_ESTADO = {'pendiente': 'en_bodega', 'en_transito': 'en_vuelo', 'entregado': 'entregado', 'cancelado': 'cancelado'}
+
+
 class Envio(SoftDeleteModel):
     """Modelo para gestionar envíos"""
     hawb = models.CharField(max_length=50, unique=True, verbose_name="HAWB")
@@ -139,7 +163,38 @@ class Envio(SoftDeleteModel):
         default='pendiente',
         verbose_name="Estado"
     )
-    
+
+    # --- Courier (simulación Aeronet) ---
+    etapa = models.CharField(
+        max_length=20, choices=ETAPA_CHOICES, default='en_bodega', db_index=True, verbose_name="Etapa",
+        help_text="Etapa detallada del courier. Al cambiarla se avisa al cliente por WhatsApp (si el aviso está configurado)."
+    )
+    tracking_tienda = models.CharField(
+        max_length=60, blank=True, default='', db_index=True, verbose_name="Tracking de la tienda",
+        help_text="Número de la tienda o transportista en EE. UU. (TBA…, 1Z…, 9400…)"
+    )
+    tienda = models.CharField(max_length=40, blank=True, default='', verbose_name="Tienda")
+    guia_aerea = models.CharField(
+        max_length=30, blank=True, default='', db_index=True, verbose_name="Guía aérea",
+        help_text="Guía del envío a Ecuador (DAIREC…). Varios paquetes consolidados comparten la guía."
+    )
+    cuenta_origen = models.CharField(
+        max_length=3, choices=[('DEC', 'DEC (cuenta Aeronet)'), ('EC', 'EC (cuenta antigua)')], default='DEC',
+        verbose_name="Cuenta con la que llegó"
+    )
+    categoria_servicio = models.CharField(
+        max_length=1, blank=True, default='', choices=[('B', 'Categoría B (4x4)'), ('C', 'Categoría C')],
+        verbose_name="Categoría"
+    )
+    tiene_factura = models.BooleanField(default=False, verbose_name="Tiene factura")
+    factura_url = models.URLField(max_length=1000, blank=True, default='', verbose_name="Factura (enlace)")
+    nota_cliente = models.CharField(
+        max_length=300, blank=True, default='', verbose_name="Nota para el cliente",
+        help_text="Detalle que el bot puede contarle al cliente, por ejemplo: 'Aforo físico, aduana revisa trámites del 25 de octubre'"
+    )
+    fecha_estimada = models.DateField(null=True, blank=True, verbose_name="Fecha estimada",
+                                      help_text="Llegada o entrega estimada")
+
     observaciones = models.TextField(blank=True, null=True, verbose_name="Observaciones")
     fecha_creacion = models.DateTimeField(auto_now_add=True)
     fecha_actualizacion = models.DateTimeField(auto_now=True)
@@ -156,8 +211,18 @@ class Envio(SoftDeleteModel):
             models.Index(fields=['-fecha_emision']),  # Ordenamiento
         ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Valores al cargar, para saber en save() si cambió la etapa o el estado
+        self._etapa_inicial = self.__dict__.get('etapa')
+        self._estado_inicial = self.__dict__.get('estado')
+
     def __str__(self):
         return f"HAWB: {self.hawb} - {self.comprador.nombre}"
+
+    @property
+    def etapa_texto(self):
+        return dict(ETAPA_CHOICES).get(self.etapa, self.etapa)
 
     def calcular_totales(self):
         """Calcula los totales en memoria sin persistir. Usar actualizar_totales() para guardar."""
@@ -259,8 +324,8 @@ class Envio(SoftDeleteModel):
                 'valor_total': 'El valor total no puede ser negativo'
             })
         
-        # Validar que tenga productos (si ya está guardado)
-        if self.pk and not self.productos.exists():
+        # Validar que tenga productos (si ya está guardado). Un paquete prealertado todavía no los tiene.
+        if self.pk and self.etapa != 'prealertado' and not self.productos.exists():
             raise ValidationError(
                 'Un envío debe tener al menos un producto'
             )
@@ -276,8 +341,54 @@ class Envio(SoftDeleteModel):
             self.peso_total = Decimal(str(self.peso_total)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         if self.valor_total is not None:
             self.valor_total = Decimal(str(self.valor_total)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        # Mantener "estado" (4 valores) y "etapa" (detalle del courier) de acuerdo
+        nuevo = self._state.adding
+        etapa_anterior = None if nuevo else self._etapa_inicial
+        etapa_cambio = nuevo or self.etapa != self._etapa_inicial
+        if etapa_cambio:
+            self.estado = ESTADO_POR_ETAPA.get(self.etapa, self.estado)
+        elif self.estado != self._estado_inicial and ESTADO_POR_ETAPA.get(self.etapa) != self.estado:
+            self.etapa = ETAPA_POR_ESTADO.get(self.estado, self.etapa)
+            etapa_cambio = self.etapa != self._etapa_inicial
+        update_fields = kwargs.get('update_fields')
+        if etapa_cambio and update_fields is not None:
+            kwargs['update_fields'] = list(set(update_fields) | {'etapa', 'estado'})
+
         self.full_clean()
         super().save(*args, **kwargs)
+
+        if etapa_cambio:
+            EventoEnvio.objects.create(
+                envio=self, etapa=self.etapa, nota=self.nota_cliente,
+                origen=getattr(self, '_origen_cambio', 'panel')
+            )
+            # El bot escucha esta señal para avisar al cliente (salvo cargas de datos de prueba)
+            if not nuevo and not getattr(self, '_sin_aviso', False):
+                etapa_cambiada.send(sender=Envio, envio=self, etapa_anterior=etapa_anterior)
+        self._etapa_inicial = self.etapa
+        self._estado_inicial = self.estado
+
+
+class EventoEnvio(models.Model):
+    """Historial de etapas de un paquete (lo que el bot cuenta como 'llegó a Miami el 10 de noviembre')."""
+    envio = models.ForeignKey(Envio, on_delete=models.CASCADE, related_name='eventos', verbose_name="Envío")
+    etapa = models.CharField(max_length=20, choices=ETAPA_CHOICES, verbose_name="Etapa")
+    nota = models.CharField(max_length=300, blank=True, default='', verbose_name="Nota")
+    origen = models.CharField(max_length=20, default='panel', verbose_name="Origen",
+                              help_text="panel, bot, demo o sistema")
+    aviso = models.CharField(max_length=120, blank=True, default='', verbose_name="Aviso al cliente",
+                             help_text="Resultado del aviso por WhatsApp")
+    fecha = models.DateTimeField(default=timezone.now, verbose_name="Fecha")
+
+    class Meta:
+        db_table = 'envio_evento'
+        verbose_name = 'Evento de envío'
+        verbose_name_plural = 'Eventos de envío'
+        ordering = ['-fecha', '-id']
+
+    def __str__(self):
+        return f"{self.envio.hawb}: {self.get_etapa_display()} ({self.fecha:%d/%m/%Y})"
 
 
 class Producto(models.Model):

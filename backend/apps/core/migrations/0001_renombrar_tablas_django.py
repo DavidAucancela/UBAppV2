@@ -12,6 +12,9 @@ def renombrar_tablas(apps, schema_editor):
     """Renombra las tablas de Django a los nombres personalizados"""
     if schema_editor.connection.vendor != 'postgresql':
         return
+    import os
+    if os.getenv('TABLAS_DJANGO_ESTANDAR') == '1':
+        return  # base nueva: se quedan los nombres normales de Django
 
     db_alias = schema_editor.connection.alias
 
